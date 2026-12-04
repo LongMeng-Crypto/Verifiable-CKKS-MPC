@@ -14,7 +14,7 @@ export CARGO_TARGET_DIR="${MPFHE_CARGO_TARGET_DIR:-$repo_root/target/mpfhe-nativ
 export RUSTFLAGS='-Ctarget-cpu=native'
 python3 scripts/memory_guard.py -- cargo test --locked --release -j1 --manifest-path "$integration_root/rust/Cargo.toml" --lib -- --test-threads=1
 cd "$integration_root/server"
-python3 "$repo_root/scripts/memory_guard.py" -- "${GO_BIN:-go}" test -p 1 -parallel 1 ./... -run 'TestRegistryFailClosed|TestKeyRegistrationReuse|TestImportedSecret|TestAgreedSet$'
+python3 "$repo_root/scripts/memory_guard.py" -- "${GO_BIN:-go}" test -p 1 -parallel 1 ./...
 cd "$repo_root"
 out=${1:-"artifacts/mpfhe-smoke-$(date -u +%Y%m%dT%H%M%SZ)"}
 [[ ! -e "$out" ]] || { echo 'Use a fresh smoke output directory.' >&2; exit 2; }

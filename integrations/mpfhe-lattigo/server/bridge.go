@@ -8,11 +8,7 @@ import (
 	"github.com/tuneinsight/lattigo/v6/core/rlwe"
 )
 
-// The bridge is the public, key-free step that connects the two worlds: the
-// small ring over Goldilocks (client, parties, proofs) and the small ring
-// over Lattigo's bottom prime q0 (the server's ring switching). It is a
-// coefficient-wise modulus switch, x -> round(x * to / from).
-
+// switchMod rounds one coefficient from the source modulus to the target modulus.
 func switchMod(v, from, to uint64) uint64 {
 	hi, lo := bits.Mul64(v, to)
 	lo, c := bits.Add64(lo, from/2, 0)
@@ -24,8 +20,7 @@ func switchMod(v, from, to uint64) uint64 {
 	return q
 }
 
-// BridgeIn takes a client ciphertext over Goldilocks and returns it over q0,
-// as a Lattigo small-ring ciphertext ready for RingUp.
+// BridgeIn converts a Goldilocks ciphertext to the Lattigo bottom prime.
 func (sv *Server) BridgeIn(ct *GoldCiphertext) (*rlwe.Ciphertext, error) {
 	if len(ct.C0) != sv.Low.N() {
 		return nil, fmt.Errorf("ciphertext degree %d, expected %d", len(ct.C0), sv.Low.N())
@@ -50,9 +45,7 @@ func (sv *Server) BridgeIn(ct *GoldCiphertext) (*rlwe.Ciphertext, error) {
 	return out, nil
 }
 
-// BridgeOut takes the server's final small-ring ciphertext over q0 and
-// returns it over Goldilocks, ready for the parties' decryption shares.
-// Everything in the ciphertext, noise included, grows by p/q0.
+// BridgeOut converts a Lattigo level-zero ciphertext back to Goldilocks.
 func (sv *Server) BridgeOut(ct *rlwe.Ciphertext) (*GoldCiphertext, error) {
 	if ct.Level() != 0 || ct.Value[0].N() != sv.Low.N() {
 		return nil, fmt.Errorf("BridgeOut expects a level-0 small-ring ciphertext")

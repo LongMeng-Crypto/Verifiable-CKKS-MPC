@@ -120,19 +120,21 @@ fn all_relations_roundtrip_at_b8_and_b16() {
             if changed_job.statements[0].algorithm == Algorithm::Dec {
                 changed_job.statements[0].c0[0] = (changed_job.statements[0].c0[0] + 1) % Q;
             } else {
-                changed_job.statements[0].session = "ab".repeat(32);
+                for statement in &mut changed_job.statements {
+                    statement.session = "ab".repeat(32);
+                }
             }
             let changed_airs = changed_job
                 .statements
                 .iter()
                 .map(|s| specialized::compile_trace(s, None).unwrap().air)
                 .collect();
-            if changed_job.statements.len() == 1 {
-                let changed =
-                    Prepared::with_profile(changed_airs, changed_job.digest().unwrap(), profile)
-                        .unwrap();
-                assert!(changed.decode(&first.bytes).is_err());
-            }
+
+            let changed =
+                Prepared::with_profile(changed_airs, changed_job.digest().unwrap(), profile)
+                    .unwrap();
+            assert!(changed.decode(&first.bytes).is_err());
+
             let mut proof = verifier.decode(&first.bytes).unwrap();
             proof.lookup_terminals[0].as_mut().unwrap().0 += E::ONE;
             if job.statements.len() == 3 {

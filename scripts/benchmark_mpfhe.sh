@@ -5,6 +5,7 @@ cd "$repo_root"
 if [[ ${1:-} == --help || ${1:-} == -h ]]; then
     echo 'Usage: bash scripts/benchmark_mpfhe.sh [OUTPUT_DIR] [REPETITIONS=3] [WARMUPS=1] [both|b8|b16]'
     echo 'Measures six separate V2 proofs per profile; N4096, 2 parties, three Boolean ciphertexts per ENC proof.'
+    echo 'Proof rows per profile: KG-P0, KG-P1, ENC-P0, ENC-P1, DEC-P0, DEC-P1.'
     echo 'Default: 8 Rayon/Go threads; 8 GiB guarded process-group budget; server uses current toy parameters.'
     exit 0
 fi

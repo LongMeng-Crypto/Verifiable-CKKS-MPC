@@ -91,7 +91,7 @@ fn profile(args: &BTreeMap<String, String>) -> Result<FriProfile, String> {
         _ => Err("profile must be b8 or b16".into()),
     }
 }
-/// Checks a private party state against the complete current public run.
+/// Checks a persistent party state against its registered key context.
 fn state(args: &BTreeMap<String, String>, cfg: &RunConfig) -> Result<State, String> {
     let state: State = read(arg(args, "state")?)?;
     if state.key_digest != cfg.key_digest() || state.party >= cfg.parties {

@@ -1,6 +1,6 @@
 # Verified Goldilocks clients with the Lattigo MPC server
 
-This integration adds V2 Plonky3 proofs to Aikata's `mpfhe-2` testbed. It leaves `crates/mpc`, its V1/V2 proof formats, and the reference benchmarks unchanged. The Rust package has its own workspace and lockfile. Original imported sources remain local under `vendor/aikata`; the working Go copy is self-contained here.
+This integration adds V2 Plonky3 proofs to Aikata's `mpfhe-2` testbed. It leaves `crates/mpc`, its V1/V2 proof formats, and the reference benchmarks unchanged. The Rust package has its own workspace and lockfile. Its active AIR contains only the V2 fused relation; unused variant/layout switches and legacy serialization helpers have been removed without changing the public statement or proof format. Original imported sources remain local under `vendor/aikata`; the working Go copy is self-contained here.
 
 ## Run the benchmark
 
@@ -14,6 +14,8 @@ This builds native release binaries, then runs B8 and B16 serially. Each profile
 
 ```bash
 bash scripts/benchmark_mpfhe.sh artifacts/mpfhe-run 10 1 both
+bash scripts/benchmark_mpfhe.sh artifacts/mpfhe-b8 10 1 b8
+bash scripts/benchmark_mpfhe.sh artifacts/mpfhe-b16 10 1 b16
 ```
 
 Results are `comparison.md`, `comparison.csv`, `machine.json`, and each profile's `summary.json`. Each proof retains its raw timing samples, security calculation, compact proof, public expected statement, and private witness in its party directory. The whole run directory is private and ignored by Git; it contains secrets and must not be shared as a public benchmark artifact.
@@ -95,6 +97,6 @@ Development checks use four Rust/Go workers, one Cargo job and one test thread. 
 | `server/verified/registry.go` | Typed public statements and fail-closed KG/ENC/DEC admission |
 | `server/verified/workload.go` | Two-input Boolean adder over the existing official server operations |
 | `server/verified/runner.go` | Six-proof orchestration, parameter fingerprint and correctness check |
-| `server/setup.go`, `server.go`, `bridge.go` | Imported parameters, evaluation/bootstrapping and public bridge, preserved from mpfhe-2 |
+| `server/setup.go`, `server.go`, `bridge.go` | Imported parameters, evaluation/bootstrapping and public bridge with the original algorithms and normalized function comments |
 
-The supplied `server/README.md` describes the upstream one-client testbed. This README describes the new two-input verified integration.
+The retained Go tests cover exact secret import, the upstream one-client regression, and fail-closed admission. Duplicate noise diagnostics and alternate-size profiling tests were removed; original supplied sources remain local under `vendor/aikata`. All maintained functions have one English purpose comment.

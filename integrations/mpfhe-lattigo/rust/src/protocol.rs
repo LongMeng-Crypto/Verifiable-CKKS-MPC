@@ -34,17 +34,6 @@ pub enum Algorithm {
     Enc,
     Dec,
 }
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-pub enum Variant {
-    #[default]
-    Pk,
-}
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-pub enum Layout {
-    #[default]
-    SpecializedRadix4Fused,
-    SpecializedRadix4Periodic,
-}
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -92,8 +81,6 @@ impl RunConfig {
             c0: vec![],
             c1: vec![],
             d: vec![],
-            variant: Variant::Pk,
-            layout: Layout::SpecializedRadix4Fused,
         }
     }
     /// Binds persistent party keys independently of the replaceable online request identifier.
@@ -121,10 +108,6 @@ pub struct Statement {
     pub c0: Vec<u64>,
     pub c1: Vec<u64>,
     pub d: Vec<u64>,
-    #[serde(skip)]
-    pub variant: Variant,
-    #[serde(skip)]
-    pub layout: Layout,
 }
 impl Statement {
     /// Rejects noncanonical public data and unsupported statement roles.

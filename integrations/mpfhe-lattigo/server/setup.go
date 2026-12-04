@@ -1,15 +1,3 @@
-// Package mpfhe is a testbed for N-out-of-N multiparty CKKS (Lattigo) with
-//   - ring switching between a large evaluation ring and the lowest ring
-//     degree that still holds the message, and
-//   - the Boosted-Deflation client flow of ePrint 2026/515: the client
-//     encrypts raw coefficients under one prime, the server "boosts" with
-//     ModUp + CoeffsToSlots + EvalMod, computes on slots, and "deflates" with
-//     SlotsToCoeffs so that decryption needs no decoding.
-//
-// All secret-key material is held as additive shares; every message a party
-// would send is passed to a Hook, which is where a verifier attaches.
-//
-// The parameters used in the tests are small and NOT secure.
 package mpfhe
 
 import (
@@ -25,60 +13,41 @@ import (
 	"github.com/tuneinsight/lattigo/v6/utils"
 )
 
-// Config selects the parameters of the testbed.
 type Config struct {
-	Parties int // number of key-share holders (N-out-of-N)
+	Parties int
 
-	LogN      int   // evaluation (large) ring degree
-	LogNSmall int   // client (lowest) ring degree; the client packs 2^LogNSmall reals
-	LogQ      []int // residual moduli: q0 first, then the computation levels
-	LogP      []int // key-switching moduli
-	LogScale  int   // computation scale
+	LogN      int
+	LogNSmall int
+	LogQ      []int
+	LogP      []int
+	LogScale  int
 
-	// SparseWeight is the Hamming weight of EACH party's share of the sparse
-	// ephemeral bootstrapping secret. The joint sparse secret has weight at
-	// most Parties*SparseWeight, which is what the EvalMod range K must cover.
 	SparseWeight int
 
-	// LogMessageRatio is log2(q0 / client scale). 0 means Lattigo's default.
 	LogMessageRatio int
 
-	// Small-ring (Goldilocks) side, from the agreed parameter set.
-	SmallWeight      int     // Hamming weight of each party's sparse ternary share
-	NoiseSigma       float64 // key generation and encryption noise
-	NoiseBound       float64 // its proved bound
-	T                int     // digits are integers in [0, T)
-	LogFloodSigma    float64 // log2 of each party's flooding std. dev.
-	FloodBoundFactor float64 // proved flooding range = factor * sigma
+	SmallWeight      int
+	NoiseSigma       float64
+	NoiseBound       float64
+	T                int
+	LogFloodSigma    float64
+	FloodBoundFactor float64
 
-	// DecodeLevels is the number of levels reserved for the final
-	// SlotsToCoeffs (homomorphic decode). Must be <= LogNSmall-1.
 	DecodeLevels int
 
-	// GuardBits: the deflate turns slot-domain noise into coefficient noise,
-	// a gain of about sqrt(small ring degree). To cancel it the digits enter
-	// the deflate 2^GuardBits above their final scale and the deflate
-	// matrices scale them back down, noise included.
 	GuardBits int
 
-	// The key that switches the answer into the small ring is an encryption
-	// under the small sparse secret, so its modulus q0*P must stay small
-	// (the agreed set judges weight 256 at about 95 bits). LogPDown is the
-	// size of that one special prime, DownDigitBits the power-of-two digit
-	// size that keeps the key-switch noise low despite the small P.
 	LogPDown      int
 	DownDigitBits int
 }
 
-// DefaultConfig returns the agreed small-ring parameters (N = 4096,
-// Goldilocks, weight 256, t = 8, flooding 2^55.5) with a toy large ring.
+// DefaultConfig returns the agreed client parameters and the default toy server configuration.
 func DefaultConfig(parties int) Config {
 	return Config{
 		Parties:   parties,
-		LogN:      13, // toy: a secure set needs 16
+		LogN:      13,
 		LogNSmall: 12,
-		// q0 and the next five primes are 60 bits: the last cleanup pass and
-		// the deflate run there and need the precision.
+
 		LogQ:             []int{60, 60, 60, 60, 60, 60, 40},
 		LogP:             []int{61, 61, 61},
 		LogScale:         40,
@@ -96,21 +65,20 @@ func DefaultConfig(parties int) Config {
 	}
 }
 
-// Setup holds every public parameter set derived from a Config.
 type Setup struct {
 	Config
 
 	Btp  bootstrapping.Parameters
-	Boot ckks.Parameters // large ring, full modulus chain: where the server computes
-	Q0P  rlwe.Parameters // large ring, moduli (q0, p0): ModUp encapsulation and ring switching up
-	Down rlwe.Parameters // large ring, moduli (q0, small P): ring switching down
-	Low  ckks.Parameters // small ring at Lattigo's q0: the server's end of the bridge
-	Gold *GoldRing       // small ring at the Goldilocks prime: client and parties
+	Boot ckks.Parameters
+	Q0P  rlwe.Parameters
+	Down rlwe.Parameters
+	Low  ckks.Parameters
+	Gold *GoldRing
 
-	LogSlots     int        // bootstrapping slots = 2^(LogNSmall-1)
-	MessageRatio float64    // q0 / client scale
-	ClientScale  rlwe.Scale // q0 / MessageRatio (after the bridge)
-	DigitScale   rlwe.Scale // q0 / T: where a digit sits before the bridge out
+	LogSlots     int
+	MessageRatio float64
+	ClientScale  rlwe.Scale
+	DigitScale   rlwe.Scale
 	DecodeLit    dft.MatrixLiteral
 	GaloisEls    []uint64
 }
@@ -161,9 +129,7 @@ func NewSetup(cfg Config) (*Setup, error) {
 		return nil, fmt.Errorf("bootstrapping parameters: %w", err)
 	}
 	if cfg.LogMessageRatio == 0 && cfg.LogN < 16 {
-		// Same adjustment as Lattigo's insecure "short" example: a smaller
-		// ring has a smaller ModUp overflow range, so the message can sit
-		// lower under q0.
+
 		btp.Mod1ParametersLiteral.LogMessageRatio += 16 - cfg.LogN
 	}
 

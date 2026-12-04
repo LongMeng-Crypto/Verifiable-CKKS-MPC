@@ -11,12 +11,10 @@ import (
 	"github.com/tuneinsight/lattigo/v6/schemes/ckks"
 )
 
-// Server evaluates on ciphertexts using only public keys. It never
-// interacts with the parties (non-interactive bootstrapping).
 type Server struct {
 	*Setup
 	Btp    *bootstrapping.Evaluator
-	Eval   *ckks.Evaluator // arithmetic in the large ring, joint relin/Galois keys
+	Eval   *ckks.Evaluator
 	q0p    *rlwe.Evaluator
 	down   *rlwe.Evaluator
 	keys   *PublicKeys
@@ -44,8 +42,7 @@ func NewServer(s *Setup, pks *PublicKeys) (*Server, error) {
 	}, nil
 }
 
-// RingUp takes a client ciphertext of the small ring and returns the same
-// message in the large ring, under the joint large-ring key, still at q0.
+// RingUp embeds a small-ring ciphertext and switches it to the joint large-ring key.
 func (sv *Server) RingUp(ctLow *rlwe.Ciphertext) (*rlwe.Ciphertext, error) {
 	ct := rlwe.NewCiphertext(sv.Q0P, 1, 0)
 	rlwe.SwitchCiphertextRingDegreeNTT(ctLow.El(), nil, ct.El())
@@ -55,9 +52,7 @@ func (sv *Server) RingUp(ctLow *rlwe.Ciphertext) (*rlwe.Ciphertext, error) {
 	return ct, nil
 }
 
-// RingDown takes a level-0 ciphertext whose message lives in the
-// coefficients of X^gap and returns it in the small ring under the joint
-// small-ring key.
+// RingDown switches a level-zero ciphertext back to the joint small-ring key.
 func (sv *Server) RingDown(ct *rlwe.Ciphertext) (*rlwe.Ciphertext, error) {
 	if ct.Level() != 0 {
 		return nil, fmt.Errorf("RingDown expects a level-0 ciphertext, got level %d", ct.Level())
@@ -74,15 +69,10 @@ func (sv *Server) RingDown(ct *rlwe.Ciphertext) (*rlwe.Ciphertext, error) {
 	return out, nil
 }
 
-// Boost is the paper's "small bootstrapping": ModUp, CoeffsToSlots and
-// EvalMod, without SlotsToCoeffs. Input: a level-0 large-ring ciphertext
-// carrying 2^LogNSmall reals in its coefficients. Output: a high-level
-// ciphertext carrying the same reals in its slots (bit-reversed inside each
-// half), at the computation scale.
+// Boost maps level-zero coefficients to high-level CKKS slots.
 func (sv *Server) Boost(ct *rlwe.Ciphertext) (*rlwe.Ciphertext, error) {
 	ct = ct.CopyNew()
-	// Describe the input the way the bootstrapping circuit expects it: a
-	// polynomial in X^gap, i.e. a sparsely packed ciphertext with n slots.
+
 	ct.IsBatched = true
 	ct.LogDimensions = ring.Dimensions{Rows: 0, Cols: sv.LogSlots}
 
@@ -103,9 +93,6 @@ func (sv *Server) Boost(ct *rlwe.Ciphertext) (*rlwe.Ciphertext, error) {
 		return nil, fmt.Errorf("full packing (LogNSmall = LogN) is not supported")
 	}
 
-	// EvalMod returns coeff * (MessageRatio/q0) * (ScalingFactor/MessageRatio)
-	// as raw value. Fold the constant that turns this into "value * computation
-	// scale" into the polynomial, so no level is spent on it.
 	q0 := float64(sv.Boot.Q()[0])
 	offset := sv.Btp.Mod1Parameters.ScalingFactor().Float64() / sv.MessageRatio
 	trueScale := offset * inScale * sv.MessageRatio / q0
@@ -119,9 +106,7 @@ func (sv *Server) Boost(ct *rlwe.Ciphertext) (*rlwe.Ciphertext, error) {
 	return re, nil
 }
 
-// Deflate is the homomorphic decode: SlotsToCoeffs at the bottom of the
-// modulus chain. Output: a level-0 ciphertext (one prime) whose coefficients
-// at multiples of gap are the values, ready for RingDown.
+// Deflate maps CKKS slots to level-zero coefficients at the output scale.
 func (sv *Server) Deflate(ct *rlwe.Ciphertext) (*rlwe.Ciphertext, error) {
 	if ct.Level() < sv.DecodeLit.LevelQ {
 		return nil, fmt.Errorf("Deflate needs level >= %d, got %d", sv.DecodeLit.LevelQ, ct.Level())
@@ -133,16 +118,14 @@ func (sv *Server) Deflate(ct *rlwe.Ciphertext) (*rlwe.Ciphertext, error) {
 		return nil, fmt.Errorf("SlotsToCoeffs: %w", err)
 	}
 	sv.Eval.DropLevel(out, out.Level())
-	// The matrices multiplied the values by 2^-GuardBits; fold that into the
-	// scale so the ciphertext still carries the same values.
+
 	guard := new(big.Float).SetMantExp(big.NewFloat(1), -sv.GuardBits)
 	out.Scale = rlwe.NewScale(new(big.Float).SetPrec(128).Mul(&out.Scale.Value, guard))
 	out.IsBatched = false
 	return out, nil
 }
 
-// Refresh is a full bootstrapping in the order Deflate then Boost
-// (SlotsToCoeffs first): slots in, slots out, levels restored.
+// Refresh restores ciphertext levels through deflation and boosting.
 func (sv *Server) Refresh(ct *rlwe.Ciphertext) (*rlwe.Ciphertext, error) {
 	low, err := sv.Deflate(ct)
 	if err != nil {
@@ -151,9 +134,7 @@ func (sv *Server) Refresh(ct *rlwe.Ciphertext) (*rlwe.Ciphertext, error) {
 	return sv.Boost(low)
 }
 
-// cleanup evaluates f(x) = 3x^2 - 2x^3 = x^2 * (3 - 2x), which pulls a value
-// near 0 or 1 quadratically closer to it. Without rescale the result stays
-// at the input level with scale (input scale)^3.
+// cleanup evaluates the Boolean correction polynomial 3*x^2-2*x^3.
 func (sv *Server) cleanup(x *rlwe.Ciphertext, rescale bool) (*rlwe.Ciphertext, error) {
 	y, err := sv.Eval.MulRelinNew(x, x)
 	if err != nil {
@@ -181,13 +162,7 @@ func (sv *Server) cleanup(x *rlwe.Ciphertext, rescale bool) (*rlwe.Ciphertext, e
 	return z, err
 }
 
-// CleanAndPack turns log2(T) slot ciphertexts of noisy bits (least
-// significant first) into one slot ciphertext of exact digits
-// d = sum 2^j * bit_j, at scale (q0/T) * 2^GuardBits and at the level Deflate starts from.
-//
-// The first passes run at the computation scale. The last pass is not
-// rescaled until the digits are packed and brought to that scale in one step, so
-// its only noise is the rounding of those two rescales.
+// CleanAndPack corrects encrypted bit planes and packs digits at the output scale.
 func (sv *Server) CleanAndPack(bitCts []*rlwe.Ciphertext, passes int) (*rlwe.Ciphertext, error) {
 	if 1<<len(bitCts) != sv.T {
 		return nil, fmt.Errorf("need log2(T) = %d bit ciphertexts", log2(sv.T))
@@ -222,10 +197,9 @@ func (sv *Server) CleanAndPack(bitCts []*rlwe.Ciphertext, passes int) (*rlwe.Cip
 		}
 	}
 
-	// Multiply by the integer K that makes the scale q0/T after two rescales.
 	q := sv.Boot.Q()
 	k := new(big.Float).SetPrec(256).Set(&sv.DigitScale.Value)
-	k.SetMantExp(k, sv.GuardBits) // enter the deflate GuardBits above the final scale
+	k.SetMantExp(k, sv.GuardBits)
 	k.Mul(k, new(big.Float).SetUint64(q[last]))
 	k.Mul(k, new(big.Float).SetUint64(q[last-1]))
 	k.Quo(k, &acc.Scale.Value)
@@ -245,6 +219,7 @@ func (sv *Server) CleanAndPack(bitCts []*rlwe.Ciphertext, passes int) (*rlwe.Cip
 	return acc, nil
 }
 
+// log2 returns the integer base-two logarithm used for power-of-two digit bases.
 func log2(t int) (b int) {
 	for ; t > 1; t >>= 1 {
 		b++

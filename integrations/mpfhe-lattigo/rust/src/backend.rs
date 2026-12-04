@@ -1,8 +1,8 @@
 use crate::{
     arithmetic::{F, hash},
-    circuit::CircuitAir,
     compact::{self, InnerMmcs, QueryCache, RecordingMmcs},
     fri_profile::{self, FriProfile},
+    specialized::SpecializedAir as CircuitAir,
 };
 use p3_air::{AirLayout, BaseAir};
 use p3_batch_stark::{
@@ -21,11 +21,7 @@ use p3_uni_stark::{OpeningShape, StarkConfig};
 use rand::{SeedableRng, rngs::StdRng};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{
-    ops::{Deref, DerefMut},
-    sync::Mutex,
-    time::Instant,
-};
+use std::{sync::Mutex, time::Instant};
 
 pub const PROFILE: &str = "mpfhe-v2-batch-gl3-sha256-hiding-v1";
 pub type E = CubicTrinomialExtensionField<F>;
@@ -128,25 +124,6 @@ pub struct GeneratedProof {
     context: [u8; 32],
     profile: FriProfile,
 }
-impl GeneratedProof {
-    /// Returns the proof without its local compact-opening metadata.
-    pub fn into_proof(self) -> Proof {
-        self.proof
-    }
-}
-impl Deref for GeneratedProof {
-    type Target = Proof;
-    /// Returns the underlying generated STARK proof.
-    fn deref(&self) -> &Self::Target {
-        &self.proof
-    }
-}
-impl DerefMut for GeneratedProof {
-    /// Returns mutable access to the generated STARK proof.
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.proof
-    }
-}
 
 pub struct EncodedProof {
     pub bytes: Vec<u8>,
@@ -154,27 +131,15 @@ pub struct EncodedProof {
     pub public_opening_saved_bytes: usize,
 }
 impl Prepared {
-    /// Prepares the AIR with the current B8 hiding configuration.
-    pub fn new(airs: Vec<CircuitAir>, context: [u8; 32]) -> Result<Self, String> {
-        Self::with_profile(airs, context, FriProfile::default())
-    }
     /// Prepares the AIR using the selected secure FRI profile.
     pub fn with_profile(
         airs: Vec<CircuitAir>,
         context: [u8; 32],
         profile: FriProfile,
     ) -> Result<Self, String> {
-        Self::with_options(airs, context, profile, ProverOptions::default())
+        Self::with_verifier_cache(airs, context, profile, ProverOptions::default(), true)
     }
-    /// Prepares the AIR with the selected prover execution options.
-    pub fn with_options(
-        airs: Vec<CircuitAir>,
-        context: [u8; 32],
-        profile: FriProfile,
-        options: ProverOptions,
-    ) -> Result<Self, String> {
-        Self::with_verifier_cache(airs, context, profile, options, true)
-    }
+
     /// Prepares public commitments and optional checked verifier metadata.
     pub fn with_verifier_cache(
         airs: Vec<CircuitAir>,
@@ -563,18 +528,6 @@ pub struct Envelope<P = Proof> {
     pub proof: P,
 }
 
-/// Serializes a full proof with its authenticated context.
-pub fn serialize(context: [u8; 32], proof: Proof) -> Result<Vec<u8>, String> {
-    postcard::to_allocvec(&Envelope {
-        version: 3,
-        profile: PROFILE.into(),
-        fri_profile: FriProfile::default(),
-        statement_digest: context,
-        public_indices: None,
-        proof,
-    })
-    .map_err(|e| e.to_string())
-}
 /// Parses an envelope and checks its version, profile, and context.
 fn parse_envelope(bytes: &[u8], expected: [u8; 32]) -> Result<Envelope, String> {
     let (envelope, rest): (Envelope, &[u8]) =
@@ -588,12 +541,4 @@ fn parse_envelope(bytes: &[u8], expected: [u8; 32]) -> Result<Envelope, String> 
     }
     envelope.fri_profile.validate()?;
     Ok(envelope)
-}
-/// Decodes a full proof with the expected context.
-pub fn deserialize(bytes: &[u8], expected: [u8; 32]) -> Result<Proof, String> {
-    let envelope = parse_envelope(bytes, expected)?;
-    if envelope.public_indices.is_some() {
-        return Err("compact proof requires authenticated Prepared data".into());
-    }
-    Ok(envelope.proof)
 }

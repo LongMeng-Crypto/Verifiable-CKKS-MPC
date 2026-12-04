@@ -1,6 +1,62 @@
 # Verifiable CKKS MPC
 
-The parameter tables and milestones below describe the retained reference implementation. The new two-input V2/Lattigo integration is separate: [six-proof workflow and benchmark](integrations/mpfhe-lattigo/README.md), run with `bash scripts/benchmark_mpfhe.sh`.
+## Six-proof MPFHE benchmark
+
+The current demo combines V2 client/party proofs with the Lattigo MPFHE server in
+[`integrations/mpfhe-lattigo`](integrations/mpfhe-lattigo/README.md). Each party
+encrypts three Boolean bit planes and proves them together. The server evaluates
+digit addition modulo eight with refresh and Boosted-Deflation.
+
+From this repository root, run both B8/Q100 and B16/Q75:
+
+```bash
+bash scripts/benchmark_mpfhe.sh
+```
+
+For ten measured repetitions after one warmup, or one profile only:
+
+```bash
+bash scripts/benchmark_mpfhe.sh artifacts/mpfhe-both 10 1 both
+bash scripts/benchmark_mpfhe.sh artifacts/mpfhe-b8 10 1 b8
+bash scripts/benchmark_mpfhe.sh artifacts/mpfhe-b16 10 1 b16
+```
+
+Use a fresh output directory for each run. KG, ENC and DEC at B8/B16 give six
+algorithm/profile combinations; both parties are reported separately. Each
+profile contains these six independently transmitted proofs:
+
+| Proof group | Party | Statement |
+| --- | --- | --- |
+| KG-P0 | 0 | Registered public-key share |
+| KG-P1 | 1 | Registered public-key share |
+| ENC-P0 | 0 | One batch proof for three Boolean encryptions |
+| ENC-P1 | 1 | One batch proof for three Boolean encryptions |
+| DEC-P0 | 0 | Authorized decryption share and registered-key reopening |
+| DEC-P1 | 1 | Authorized decryption share and registered-key reopening |
+
+The default is three measured repetitions, one warmup, eight Rayon workers and
+`GOMAXPROCS=8`. The scripts bootstrap the pinned dependencies, build native release
+binaries, and run cases serially through the 8 GiB memory guard. Results appear
+under `artifacts/mpfhe-TIMESTAMP/` as `comparison.md`, `comparison.csv`, machine
+metadata, and raw per-proof metrics. Prover time, verifier public preprocessing,
+proof verification, compact proof size, and process peak memory are separate.
+Benchmark directories contain private witnesses and remain local and ignored.
+
+Run correctness checks with four workers and one full six-proof flow per profile:
+
+```bash
+bash scripts/test_mpfhe.sh
+```
+
+Client proofs use N4096 Goldilocks and the proven-LDR 128-bit gate. The current
+server remains the agreed N8192 toy configuration; server evaluation and
+evaluation-key shares are outside the ZK scope. See the integration README for
+the exact parameters, proof boundaries, and timing definitions.
+
+## Retained reference implementation
+
+The remaining tables and milestones describe the independent V1/V2 reference
+implementation in `crates/mpc`, which retains its original circuits and scripts.
 
 ## Cryptographic parameters
 
@@ -36,7 +92,7 @@ The actual AIR is checked for proven RBR >=128 bits and non-hash LDR >=144 bits
 under the pinned upstream analysis. These are classical per-instance bounds;
 the retained Fiat-Shamir and PK short-opening assumptions still apply.
 
-## Build and test
+## Reference build and test
 
 Requirements: Linux or WSL2, Rust/Cargo 1.96.0 or newer, Git, Python 3, and GNU
 `time` (`/usr/bin/time`). Run commands from the project root containing `Cargo.toml`.
@@ -56,7 +112,7 @@ fixture is required. The development guard uses an 8 GiB budget and reserves
 8 GiB of available RAM; it combines a per-process address-space cap with
 process-group RSS polling, not a kernel aggregate RSS hard limit.
 
-## Benchmark
+## Reference benchmark
 
 ```bash
 # V2 at B8 and B16: N4096, 10 repetitions per party, one warmup
@@ -186,7 +242,7 @@ without changing their original manifests or proof files. Development checks use
 four Rayon workers; the observed full-suite peak is approximately 3.24 GiB.
 These checks are correctness evidence, not new eight-thread performance results.
 
-## single limb bootstrapping
+## Reference extension points
 
 | File | Work |
 | --- | --- |
@@ -201,15 +257,3 @@ For a bootstrapping correctness proof, also extend `specialized.rs` and
 `circuit.rs`, then recount security in `backend.rs` and `fri_profile.rs`.
 Implement the computation first; prioritize V2 for proof integration. Confirm
 the CKKS encoding/scale conventions, since the current digit lift is provisional.
-
-## Integration layout
-
-The established V1/V2 reference remains in `crates/mpc/`. The new Goldilocks-to-Lattigo integration is isolated in [`integrations/mpfhe-lattigo/`](integrations/mpfhe-lattigo/README.md). Original Aikata snapshots live locally under `vendor/aikata/`, with archive and per-file hashes; active Go changes belong in the integration's `server/` working copy. Local plans, reports, and artifacts retain their existing ignore rules.
-
-The isolated integration now runs two input parties with six V2 proofs: two KG-PK, two three-ciphertext Boolean ENC batches, and two DEC-PK. Its Lattigo server evaluates digit addition modulo eight with refresh and Boosted-Deflation; current server parameters remain the imported toy settings. Run both B8/B16 profiles with:
-
-```bash
-bash scripts/benchmark_mpfhe.sh
-```
-
-See the integration README for proof scope, parameter separation, private artifact handling, and the guarded correctness test command. Existing reference benchmark commands and results above are unchanged.

@@ -10,25 +10,16 @@ import (
 	"github.com/tuneinsight/lattigo/v6/utils/sampling"
 )
 
-// PublicKeys is everything the joint key generation outputs. All of it is
-// public; no party (and no dealer) ever holds the joint secret.
 type PublicKeys struct {
-	// Pk is the joint encryption key of the small ring over Goldilocks: what
-	// clients use.
 	Pk *GoldPublicKey
 
-	// LowToBig switches a small-ring ciphertext, embedded in the large ring,
-	// to the joint key of the large ring. BigToLow is the way back.
 	LowToBig *rlwe.EvaluationKey
 	BigToLow *rlwe.EvaluationKey
 
-	// Boot holds the relinearization key, the Galois keys, and the
-	// dense<->sparse encapsulation keys, all under the joint key.
 	Boot *bootstrapping.EvaluationKeys
 }
 
-// KeyGen runs the joint key generation among the parties. crsKey seeds the
-// common reference string all parties share. hook may be nil.
+// KeyGen jointly generates the reference Goldilocks public key and Lattigo evaluation keys.
 func KeyGen(s *Setup, parties []*Party, crsKey []byte, hook Hook) (*PublicKeys, error) {
 	if len(parties) != s.Parties {
 		return nil, fmt.Errorf("expected %d parties, got %d", s.Parties, len(parties))
@@ -39,7 +30,6 @@ func KeyGen(s *Setup, parties []*Party, crsKey []byte, hook Hook) (*PublicKeys, 
 
 	pks := &PublicKeys{Boot: &bootstrapping.EvaluationKeys{}}
 
-	// 1. Joint public key of the small ring, over Goldilocks.
 	{
 		a := s.Gold.Uniform(append([]byte("pk:"), crsKey...))
 		b := make(GoldPoly, s.Gold.N)
@@ -66,7 +56,7 @@ func keyGenEvaluation(s *Setup, parties []*Party, crsKey []byte, hook Hook, pks 
 	if err != nil {
 		return nil, err
 	}
-	// 2. Key-switching keys between secrets, each as one round of shares.
+
 	evk := func(name string, params rlwe.ParameterProvider, in, out func(*Party) *rlwe.SecretKey, opts ...rlwe.EvaluationKeyParameters) (*rlwe.EvaluationKey, error) {
 		proto := multiparty.NewEvaluationKeyGenProtocol(params)
 		crp := proto.SampleCRP(crs, opts...)
@@ -96,7 +86,7 @@ func keyGenEvaluation(s *Setup, parties []*Party, crsKey []byte, hook Hook, pks 
 	if pks.LowToBig, err = evk("low->big", s.Q0P, lowEmb, denseQ0P); err != nil {
 		return nil, err
 	}
-	// Under the small secret: small P, power-of-two digits.
+
 	downOpts := rlwe.EvaluationKeyParameters{BaseTwoDecomposition: utils.Pointy(s.DownDigitBits)}
 	denseDown := func(p *Party) *rlwe.SecretKey { return p.skDown }
 	lowDown := func(p *Party) *rlwe.SecretKey { return p.skLowDwn }
@@ -110,7 +100,6 @@ func keyGenEvaluation(s *Setup, parties []*Party, crsKey []byte, hook Hook, pks 
 		return nil, err
 	}
 
-	// 3. Relinearization key (two rounds).
 	rlk := rlwe.NewRelinearizationKey(s.Boot)
 	{
 		proto := multiparty.NewRelinearizationKeyGenProtocol(s.Boot)
@@ -144,7 +133,6 @@ func keyGenEvaluation(s *Setup, parties []*Party, crsKey []byte, hook Hook, pks 
 		proto.GenRelinearizationKey(agg1, agg2, rlk)
 	}
 
-	// 4. Galois keys (one round each).
 	gks := make([]*rlwe.GaloisKey, 0, len(s.GaloisEls))
 	{
 		proto := multiparty.NewGaloisKeyGenProtocol(s.Boot)

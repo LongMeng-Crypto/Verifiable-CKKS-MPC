@@ -1,6 +1,6 @@
 use crate::{
     arithmetic::{self, F, LAST_WEIGHT, center, ntt, parse_poly},
-    protocol::{Algorithm, Statement, Variant, Witness},
+    protocol::{Algorithm, Statement, Witness},
 };
 use p3_air::{Air, AirBuilder, BaseAir, RowWindow, WindowAccess};
 use p3_field::{Field, PrimeCharacteristicRing, PrimeField64};
@@ -36,8 +36,6 @@ pub struct SpecializedAir {
     pub private_ntts: usize,
     pub max_wire_multiplicity: u32,
     preprocessing: Arc<Vec<F>>,
-    pub lookup_links: bool,
-    pub has_small: bool,
     pub has_flood: bool,
     pub has_hw: bool,
     pub has_pair: bool,
@@ -79,13 +77,7 @@ impl SpecializedAir {
     }
     /// Returns the maximum number of lookup interactions per row.
     pub fn lookup_interactions_per_row(&self) -> usize {
-        (if self.has_flood { 8 } else { 0 })
-            + self.slots()
-            + if self.lookup_links && self.has_hw {
-                2
-            } else {
-                0
-            }
+        (if self.has_flood { 8 } else { 0 }) + self.slots()
     }
     /// Checks local arithmetic equations and the complete wire multiset.
     pub fn check(&self, trace: &RowMajorMatrix<F>) -> Result<(), String> {
@@ -137,11 +129,7 @@ impl BaseAir<F> for SpecializedAir {
     }
     /// Returns the main columns opened at the next row.
     fn main_next_row_columns(&self) -> Vec<usize> {
-        if self.lookup_links || !self.has_hw {
-            vec![]
-        } else {
-            vec![1]
-        }
+        if !self.has_hw { vec![] } else { vec![1] }
     }
     /// Returns the public columns opened at the next row.
     fn preprocessed_next_row_columns(&self) -> Vec<usize> {
@@ -156,12 +144,12 @@ impl<AB: AirBuilder<F = F> + InteractionBuilder> Air<AB> for SpecializedAir {
         let m = main.current_slice();
         let preprocessing = builder.preprocessed().clone();
         let p = preprocessing.current_slice();
-        let next_accumulator = if self.lookup_links || !self.has_hw {
+        let next_accumulator = if !self.has_hw {
             m[1]
         } else {
             main.next_slice()[1]
         };
-        self.eval_row(builder, m, next_accumulator, p, true, true);
+        self.eval_row(builder, m, next_accumulator, p);
     }
 }
 
@@ -173,8 +161,6 @@ impl SpecializedAir {
         m: &[AB::Var],
         next_accumulator: AB::Var,
         p: &[AB::Var],
-        first_lane: bool,
-        last_lane: bool,
     ) {
         let a: AB::Expr = m[0].into();
         let b: AB::Expr = m[1].into();
@@ -202,35 +188,7 @@ impl SpecializedAir {
             );
             builder.assert_zero(flag(HW_FIRST) * b.clone());
             builder.assert_zero(flag(HW_LAST) * (c.clone() - p[HW_TARGET + self.shift()]));
-            if self.lookup_links {
-                let id: AB::Expr = p[0].into();
-                if first_lane {
-                    builder.push_interaction(
-                        "vmpckks.wires",
-                        [AB::Expr::from_u8(2), id.clone(), b.clone()],
-                        Count::bounded(flag(HW) - flag(HW_FIRST), 1),
-                    );
-                }
-                if last_lane {
-                    builder.push_interaction(
-                        "vmpckks.wires",
-                        [
-                            AB::Expr::from_u8(2),
-                            id + AB::Expr::from_usize(2),
-                            c.clone(),
-                        ],
-                        Count::bounded(-flag(HW_CONTINUE), 1),
-                    );
-                } else {
-                    builder.assert_zero(
-                        flag(HW_CONTINUE) * (AB::Expr::from(next_accumulator) - c.clone()),
-                    );
-                }
-            } else {
-                builder.assert_zero(
-                    flag(HW_CONTINUE) * (AB::Expr::from(next_accumulator) - c.clone()),
-                );
-            }
+            builder.assert_zero(flag(HW_CONTINUE) * (AB::Expr::from(next_accumulator) - c.clone()));
         }
 
         let u: [AB::Expr; 4] =
@@ -282,40 +240,39 @@ impl SpecializedAir {
                     + AB::Expr::from(p[coeff + 3])),
             );
         }
-        if self.has_small {
-            let small_weights = [1u64, 2, 4, 8, 11];
-            let small_magnitude = small_weights
-                .iter()
-                .enumerate()
-                .fold(AB::Expr::ZERO, |sum, (i, &weight)| {
-                    sum + AB::Expr::from(m[2 + i]) * F::from_u64(weight)
-                });
-            builder.assert_zero(flag(SMALL) * (b.clone() - small_magnitude));
-            for i in 2..7 {
+
+        let small_weights = [1u64, 2, 4, 8, 11];
+        let small_magnitude = small_weights
+            .iter()
+            .enumerate()
+            .fold(AB::Expr::ZERO, |sum, (i, &weight)| {
+                sum + AB::Expr::from(m[2 + i]) * F::from_u64(weight)
+            });
+        builder.assert_zero(flag(SMALL) * (b.clone() - small_magnitude));
+        for i in 2..7 {
+            let bit: AB::Expr = m[i].into();
+            builder.assert_zero(flag(SMALL) * bit.clone() * (bit - AB::Expr::ONE));
+        }
+        {
+            let value: AB::Expr = m[7].into();
+            let magnitude: AB::Expr = m[8].into();
+            let packed = (0..5).fold(AB::Expr::ZERO, |sum, i| {
+                sum + AB::Expr::from(m[9 + i]) * F::from_u64(small_weights[i])
+            });
+            builder.assert_zero(flag(SMALL) * (magnitude.clone() - packed));
+            builder
+                .assert_zero(flag(SMALL) * (value.clone() * value - magnitude.clone() * magnitude));
+            for i in 9..if self.digit8_inverse.is_some() {
+                12
+            } else {
+                14
+            } {
                 let bit: AB::Expr = m[i].into();
                 builder.assert_zero(flag(SMALL) * bit.clone() * (bit - AB::Expr::ONE));
             }
-            {
-                let value: AB::Expr = m[7].into();
-                let magnitude: AB::Expr = m[8].into();
-                let packed = (0..5).fold(AB::Expr::ZERO, |sum, i| {
-                    sum + AB::Expr::from(m[9 + i]) * F::from_u64(small_weights[i])
-                });
-                builder.assert_zero(flag(SMALL) * (magnitude.clone() - packed));
-                builder.assert_zero(
-                    flag(SMALL) * (value.clone() * value - magnitude.clone() * magnitude),
-                );
-                for i in 9..if self.digit8_inverse.is_some() {
-                    12
-                } else {
-                    14
-                } {
-                    let bit: AB::Expr = m[i].into();
-                    builder.assert_zero(flag(SMALL) * bit.clone() * (bit - AB::Expr::ONE));
-                }
-            }
-            builder.assert_zero(flag(SMALL) * (a.clone() * a.clone() - b.clone() * b.clone()));
         }
+        builder.assert_zero(flag(SMALL) * (a.clone() * a.clone() - b.clone() * b.clone()));
+
         if self.has_flood {
             let mut flood_magnitude = AB::Expr::ZERO;
             for i in 0..7 {
@@ -363,14 +320,12 @@ impl SpecializedAir {
 struct Builder {
     main: Vec<[F; BUILDER_WIDTH]>,
     prep: Vec<[F; FUSED_PRE_WIDTH]>,
-    lookup_links: bool,
     values: Vec<F>,
     fanout: Vec<u32>,
     definitions: Vec<(usize, usize)>,
     byte_counts: [usize; 256],
     needs_byte_table: bool,
     ntts: usize,
-    has_small: bool,
     has_hw: bool,
     has_flood: bool,
     has_pair: bool,
@@ -381,7 +336,6 @@ impl Builder {
     /// Creates the fused radix-4 arithmetic trace builder.
     fn new() -> Self {
         Self {
-            lookup_links: false,
             main: vec![],
             prep: vec![],
             values: vec![],
@@ -390,7 +344,6 @@ impl Builder {
             byte_counts: [0; 256],
             needs_byte_table: false,
             ntts: 0,
-            has_small: true,
             has_hw: true,
             has_flood: true,
             has_pair: false,
@@ -648,8 +601,6 @@ impl Builder {
             private_ntts: self.ntts,
             max_wire_multiplicity,
             preprocessing: Arc::new(preprocessing),
-            lookup_links: self.lookup_links,
-            has_small: self.has_small,
             has_hw: self.has_hw,
             has_flood: self.has_flood,
             has_pair: self.has_pair,
@@ -660,7 +611,7 @@ impl Builder {
 }
 
 /// Constructs the shared arithmetic relation from public inputs and a witness.
-fn build(stmt: &Statement, witness: Option<&Witness>) -> Result<(Builder, Vec<Wire>), String> {
+fn build(stmt: &Statement, witness: Option<&Witness>) -> Result<Builder, String> {
     stmt.validate()?;
     let n = stmt.params.n;
     let empty = Witness::empty(n);
@@ -679,23 +630,10 @@ fn build(stmt: &Statement, witness: Option<&Witness>) -> Result<(Builder, Vec<Wi
         }
     }
 
-    b.has_small = stmt.algorithm != Algorithm::Dec || stmt.variant == Variant::Pk;
     b.has_flood = stmt.algorithm == Algorithm::Dec;
-    b.has_hw = stmt.algorithm == Algorithm::Keygen
-        || (stmt.algorithm == Algorithm::Dec && stmt.variant == Variant::Pk);
-    b.has_pair = stmt.algorithm == Algorithm::Enc
-        || (stmt.algorithm == Algorithm::Dec && stmt.variant == Variant::Pk);
-
-    b.lookup_links = matches!(
-        stmt.layout,
-        crate::protocol::Layout::SpecializedRadix4Periodic
-    ) && stmt.algorithm != Algorithm::Enc;
-    let secret = b.ternary(
-        &w.secret,
-        (stmt.algorithm == Algorithm::Keygen
-            || (stmt.algorithm == Algorithm::Dec && stmt.variant == Variant::Pk))
-            .then_some(stmt.params.h),
-    );
+    b.has_hw = stmt.algorithm != Algorithm::Enc;
+    b.has_pair = stmt.algorithm != Algorithm::Keygen;
+    let secret = b.ternary(&w.secret, b.has_hw.then_some(stmt.params.h));
     let shat = b.ntt(&secret);
     match stmt.algorithm {
         Algorithm::Keygen => {
@@ -713,13 +651,9 @@ fn build(stmt: &Statement, witness: Option<&Witness>) -> Result<(Builder, Vec<Wi
             let mu: Vec<_> = (0..n)
                 .map(|i| {
                     let row = b.row(Some(LINEAR));
-                    if b.digit8_inverse.is_some() {
-                        let digit = w.message[i].as_canonical_u64();
-                        b.main[row][12] = F::from_u64((digit >> 1) & 1);
-                        b.main[row][13] = F::from_u64((digit >> 2) & 1);
-                    } else {
-                        b.main[row][0] = w.message[i];
-                    }
+                    let digit = w.message[i].as_canonical_u64();
+                    b.main[row][12] = F::from_u64((digit >> 1) & 1);
+                    b.main[row][13] = F::from_u64((digit >> 2) & 1);
                     b.read(row, 1, e0[i]);
                     b.prep[row][COEFF + 8] = F::from_u64(stmt.params.kappa);
                     b.prep[row][COEFF + 9] = F::ONE;
@@ -755,32 +689,26 @@ fn build(stmt: &Statement, witness: Option<&Witness>) -> Result<(Builder, Vec<Wi
             let rhat = b.ntt(&flood);
             let c1hat = ntt(&parse_poly(&stmt.c1, n)?);
             let dhat = ntt(&parse_poly(&stmt.d, n)?);
-            if stmt.variant != Variant::Pk {
-                for j in 0..n {
-                    b.equation(shat[j], c1hat[j], rhat[j], F::ONE, -dhat[j]);
-                }
-            }
-            if stmt.variant == Variant::Pk {
-                let error = b.range(&w.error, false);
-                let ehat = b.ntt(&error);
-                let ahat = ntt(&parse_poly(&stmt.a, n)?);
-                let bhat = ntt(&parse_poly(&stmt.b, n)?);
-                for j in 0..n {
-                    b.equation_pair(
-                        shat[j],
-                        rhat[j],
-                        ehat[j],
-                        c1hat[j],
-                        ahat[j],
-                        -dhat[j],
-                        bhat[j],
-                        -F::ONE,
-                    );
-                }
+
+            let error = b.range(&w.error, false);
+            let ehat = b.ntt(&error);
+            let ahat = ntt(&parse_poly(&stmt.a, n)?);
+            let bhat = ntt(&parse_poly(&stmt.b, n)?);
+            for j in 0..n {
+                b.equation_pair(
+                    shat[j],
+                    rhat[j],
+                    ehat[j],
+                    c1hat[j],
+                    ahat[j],
+                    -dhat[j],
+                    bhat[j],
+                    -F::ONE,
+                );
             }
         }
     }
-    Ok((b, secret))
+    Ok(b)
 }
 
 /// Compiles and checks one V2 relation without modifying the reference AIR.
@@ -788,7 +716,7 @@ pub fn compile_trace(
     stmt: &Statement,
     witness: Option<&Witness>,
 ) -> Result<crate::protocol::CompiledTrace, String> {
-    let (builder, _) = build(stmt, witness)?;
+    let builder = build(stmt, witness)?;
     let (air, trace) = builder.finish();
     if witness.is_some() {
         air.check(&trace)?;

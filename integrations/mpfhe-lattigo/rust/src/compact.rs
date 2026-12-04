@@ -62,16 +62,6 @@ impl RecordingMmcs {
         }
     }
 
-    /// Returns the public preprocessing query coordinates.
-    pub fn recorded_indices(&self) -> Vec<usize> {
-        recorded_indices(&self.queries)
-    }
-
-    /// Clears previously recorded public query coordinates.
-    pub fn clear_indices(&self) {
-        clear_indices(&self.queries);
-    }
-
     /// Reconstructs an opening only for authenticated public preprocessing.
     pub fn open_public_checked<M: Matrix<F>>(
         &self,

@@ -5,34 +5,28 @@ import (
 	"github.com/tuneinsight/lattigo/v6/ring"
 )
 
-// Sizer is implemented by every Lattigo share type.
 type Sizer interface{ BinarySize() int }
 
-// ShareEvent describes one message a party sends during a protocol.
 type ShareEvent struct {
-	Protocol string // e.g. "pk-low", "relin", "galois", "evk:dense->sparse", "decrypt"
+	Protocol string
 	Round    int
 	Party    int
-	Share    Sizer // the Lattigo share object itself (also a BinaryMarshaler)
+	Share    Sizer
 }
 
-// Hook receives every share before it is aggregated. A verifier attaches
-// here: it sees exactly what the other parties would see.
 type Hook func(ShareEvent)
 
-// Party holds one participant's secret-key shares. Nothing in here is ever
-// sent; only the shares produced by the protocols are.
 type Party struct {
 	ID int
 
-	skBoot   *rlwe.SecretKey // share of the joint key, large ring, full modulus chain
-	skQ0P    *rlwe.SecretKey // same share, restricted to (q0, p0)
-	skSparse *rlwe.SecretKey // share of the sparse bootstrapping secret, full chain
-	skSprQ0P *rlwe.SecretKey // same, restricted to (q0, p0)
-	sLow     GoldPoly        // share of the joint small-ring key (sparse ternary), over Goldilocks
-	skLowEmb *rlwe.SecretKey // the same share embedded in the large ring (Y -> X^gap), over (q0, p0)
-	skLowDwn *rlwe.SecretKey // the same, over (q0, small P)
-	skDown   *rlwe.SecretKey // skBoot over (q0, small P)
+	skBoot   *rlwe.SecretKey
+	skQ0P    *rlwe.SecretKey
+	skSparse *rlwe.SecretKey
+	skSprQ0P *rlwe.SecretKey
+	sLow     GoldPoly
+	skLowEmb *rlwe.SecretKey
+	skLowDwn *rlwe.SecretKey
+	skDown   *rlwe.SecretKey
 }
 
 // NewParty samples a party's secret shares.
@@ -45,9 +39,6 @@ func NewParty(s *Setup, id int) *Party {
 	p.skQ0P = restrict(s.Q0P, p.skBoot)
 	p.skSprQ0P = restrict(s.Q0P, p.skSparse)
 
-	// One small sparse ternary share, used on both sides of the bridge: as a
-	// Goldilocks polynomial for key generation and decryption, and embedded
-	// in the large ring for the ring-switching keys.
 	tern := s.Gold.SparseTernary(s.SmallWeight)
 	p.sLow = s.Gold.FromSmall(tern)
 	p.skLowEmb = embedTernary(s.Q0P, tern)
@@ -56,8 +47,7 @@ func NewParty(s *Setup, id int) *Party {
 	return p
 }
 
-// restrict copies the first moduli of sk into a key of the smaller parameter
-// set (same ring degree, prefix of the modulus chain).
+// restrict copies a secret key onto the target prefix of its modulus chain.
 func restrict(target rlwe.Parameters, sk *rlwe.SecretKey) *rlwe.SecretKey {
 	out := rlwe.NewSecretKey(target)
 	for i := range out.Value.Q.Coeffs {
@@ -69,8 +59,7 @@ func restrict(target rlwe.Parameters, sk *rlwe.SecretKey) *rlwe.SecretKey {
 	return out
 }
 
-// embedTernary maps a small-ring ternary key s(Y) to s(X^gap) in the large
-// ring of target, in Lattigo's key format (NTT and Montgomery form).
+// embedTernary embeds small-ring ternary coefficients into the target ring in NTT Montgomery form.
 func embedTernary(target rlwe.Parameters, tern []int8) *rlwe.SecretKey {
 	out := rlwe.NewSecretKey(target)
 	gap := target.N() / len(tern)
@@ -96,8 +85,7 @@ func embedTernary(target rlwe.Parameters, tern []int8) *rlwe.SecretKey {
 	return out
 }
 
-// rebase returns sk (small coefficients) over the moduli of target, whose
-// first Q prime is shared with sk and whose P prime is not.
+// rebase represents a small-norm secret key over the target key-switching moduli.
 func rebase(target rlwe.Parameters, sk *rlwe.SecretKey) *rlwe.SecretKey {
 	out := rlwe.NewSecretKey(target)
 	copy(out.Value.Q.Coeffs[0], sk.Value.Q.Coeffs[0])

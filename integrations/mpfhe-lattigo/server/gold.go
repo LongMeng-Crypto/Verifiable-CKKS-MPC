@@ -10,17 +10,9 @@ import (
 	mrand "math/rand"
 )
 
-// This file is the client-and-parties side: RLWE over the Goldilocks prime
-// in the small ring (N = 4096 in the agreed set). It is a plain reference so
-// the testbed runs end to end; the Plonky3 prototype replaces it. Lattigo is
-// not involved here because it cannot hold a 64-bit prime.
-//
-// The samplers below are NOT cryptographic-grade (math/rand seeded from
-// crypto/rand, float64 Gaussians). They have the right shape and bounds.
-
-// GoldP is the Goldilocks prime 2^64 - 2^32 + 1.
 const GoldP uint64 = 0xFFFFFFFF00000001
 
+// gAdd adds two canonical coefficients modulo Goldilocks.
 func gAdd(a, b uint64) uint64 {
 	s, c := bits.Add64(a, b, 0)
 	if c == 1 || s >= GoldP {
@@ -29,6 +21,7 @@ func gAdd(a, b uint64) uint64 {
 	return s
 }
 
+// gSub subtracts two canonical coefficients modulo Goldilocks.
 func gSub(a, b uint64) uint64 {
 	d, br := bits.Sub64(a, b, 0)
 	if br == 1 {
@@ -37,12 +30,14 @@ func gSub(a, b uint64) uint64 {
 	return d
 }
 
+// gMul multiplies two canonical coefficients modulo Goldilocks.
 func gMul(a, b uint64) uint64 {
 	hi, lo := bits.Mul64(a, b)
 	_, r := bits.Div64(hi, lo, GoldP)
 	return r
 }
 
+// gPow computes modular exponentiation in the Goldilocks field.
 func gPow(a, e uint64) uint64 {
 	r := uint64(1)
 	for ; e > 0; e >>= 1 {
@@ -54,6 +49,7 @@ func gPow(a, e uint64) uint64 {
 	return r
 }
 
+// gFromInt maps a signed integer into its Goldilocks residue.
 func gFromInt(v int64) uint64 {
 	if v >= 0 {
 		return uint64(v)
@@ -61,7 +57,7 @@ func gFromInt(v int64) uint64 {
 	return GoldP - uint64(-v)
 }
 
-// gCenter lifts x to (-p/2, p/2].
+// gCenter returns the centered integer representative of a Goldilocks residue.
 func gCenter(x uint64) int64 {
 	if x > GoldP/2 {
 		return -int64(GoldP - x)
@@ -69,18 +65,16 @@ func gCenter(x uint64) int64 {
 	return int64(x)
 }
 
-// GoldPoly is a polynomial mod (X^N + 1, GoldP) in coefficient form.
 type GoldPoly []uint64
 
 // BinarySize is the wire size: 8 bytes per coefficient.
 func (p GoldPoly) BinarySize() int { return 8 * len(p) }
 
-// GoldRing does negacyclic arithmetic of degree N over Goldilocks.
 type GoldRing struct {
 	N       int
-	psi     []uint64 // psi^i, psi a primitive 2N-th root of unity
-	psiInv  []uint64 // psi^-i / N
-	omega   []uint64 // powers of psi^2 for the cyclic NTT
+	psi     []uint64
+	psiInv  []uint64
+	omega   []uint64
 	omegaIn []uint64
 	rng     *mrand.Rand
 }
@@ -88,7 +82,7 @@ type GoldRing struct {
 // NewGoldRing builds the ring of degree 2^logN.
 func NewGoldRing(logN int) *GoldRing {
 	n := 1 << logN
-	psi := gPow(7, (GoldP-1)/uint64(2*n)) // 7 generates the multiplicative group
+	psi := gPow(7, (GoldP-1)/uint64(2*n))
 	if gPow(psi, uint64(n)) != GoldP-1 {
 		panic("goldilocks: bad 2N-th root of unity")
 	}
@@ -114,6 +108,7 @@ func NewGoldRing(logN int) *GoldRing {
 	return r
 }
 
+// ntt applies the in-place cyclic number-theoretic transform.
 func (r *GoldRing) ntt(a []uint64, roots []uint64) {
 	n := r.N
 	for i, j := 1, 0; i < n; i++ {
@@ -233,16 +228,14 @@ func (r *GoldRing) FromSmall(v []int8) GoldPoly {
 	return out
 }
 
-// GoldCiphertext is (c0, c1) with c0 + c1*s = message + noise.
 type GoldCiphertext struct {
 	C0, C1 GoldPoly
-	Scale  *big.Float // what a message value of 1.0 is multiplied by
+	Scale  *big.Float
 }
 
 // BinarySize is the wire size.
 func (c GoldCiphertext) BinarySize() int { return c.C0.BinarySize() + c.C1.BinarySize() }
 
-// GoldPublicKey is (b, a) with b = -a*s + e under the joint secret.
 type GoldPublicKey struct{ B, A GoldPoly }
 
 // GoldPKShare is one party's contribution b_i = -a*s_i + e_i.
@@ -251,9 +244,7 @@ func (s *Setup) GoldPKShare(p *Party, a GoldPoly) GoldPoly {
 	return s.Gold.Add(s.Gold.Neg(s.Gold.Mul(a, p.sLow)), e)
 }
 
-// EncryptGold is the whole client side: values go straight into the
-// coefficients at scale p/MessageRatio and are encrypted under one prime.
-// Values must satisfy |v| <= 1.
+// EncryptGold encrypts raw coefficient values using the legacy single-prime reference sampler.
 func (s *Setup) EncryptGold(pk *GoldPublicKey, values []float64) (*GoldCiphertext, error) {
 	if len(values) > s.Gold.N {
 		return nil, fmt.Errorf("at most %d values", s.Gold.N)
@@ -271,16 +262,14 @@ func (s *Setup) EncryptGold(pk *GoldPublicKey, values []float64) (*GoldCiphertex
 	return &GoldCiphertext{C0: c0, C1: c1, Scale: scale}, nil
 }
 
-// DecryptionShare is one party's h_i = c1*s_i + f_i with flooding noise f_i,
-// |f_i| <= FloodBound. This is the statement each party proves.
+// DecryptionShare samples one legacy reference decryption share with flooding.
 func (s *Setup) DecryptionShare(p *Party, ct *GoldCiphertext) GoldPoly {
 	sigma := math.Exp2(s.LogFloodSigma)
 	f := s.Gold.Gaussian(sigma, s.FloodBoundFactor*sigma)
 	return s.Gold.Add(s.Gold.Mul(ct.C1, p.sLow), f)
 }
 
-// CombineDigits is the receiver: add c0 and every share, round each
-// coefficient to the nearest multiple of p/T, return the digits.
+// CombineDigits combines decryption shares and rounds the resulting coefficients to digits.
 func (s *Setup) CombineDigits(ct *GoldCiphertext, shares []GoldPoly) []int {
 	x := ct.C0
 	for _, h := range shares {
@@ -289,13 +278,14 @@ func (s *Setup) CombineDigits(ct *GoldCiphertext, shares []GoldPoly) []int {
 	return roundDigits(x, s.T)
 }
 
+// roundDigits rounds field coefficients to the nearest output digit modulo the digit base.
 func roundDigits(x GoldPoly, t int) []int {
 	out := make([]int, len(x))
 	p := new(big.Int).SetUint64(GoldP)
 	half := new(big.Int).Rsh(p, 1)
 	tb := big.NewInt(int64(t))
 	for i, v := range x {
-		// round(v * t / p) mod t
+
 		n := new(big.Int).SetUint64(v)
 		n.Mul(n, tb).Add(n, half).Div(n, p)
 		out[i] = int(n.Int64()) % t
