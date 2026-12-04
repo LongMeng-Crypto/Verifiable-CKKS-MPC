@@ -1,5 +1,7 @@
 # Verifiable CKKS MPC
 
+The parameter tables and milestones below describe the retained reference implementation. The new two-input V2/Lattigo integration is separate: [six-proof workflow and benchmark](integrations/mpfhe-lattigo/README.md), run with `bash scripts/benchmark_mpfhe.sh`.
+
 ## Cryptographic parameters
 
 | Parameter | Value |
@@ -199,3 +201,15 @@ For a bootstrapping correctness proof, also extend `specialized.rs` and
 `circuit.rs`, then recount security in `backend.rs` and `fri_profile.rs`.
 Implement the computation first; prioritize V2 for proof integration. Confirm
 the CKKS encoding/scale conventions, since the current digit lift is provisional.
+
+## Integration layout
+
+The established V1/V2 reference remains in `crates/mpc/`. The new Goldilocks-to-Lattigo integration is isolated in [`integrations/mpfhe-lattigo/`](integrations/mpfhe-lattigo/README.md). Original Aikata snapshots live locally under `vendor/aikata/`, with archive and per-file hashes; active Go changes belong in the integration's `server/` working copy. Local plans, reports, and artifacts retain their existing ignore rules.
+
+The isolated integration now runs two input parties with six V2 proofs: two KG-PK, two three-ciphertext Boolean ENC batches, and two DEC-PK. Its Lattigo server evaluates digit addition modulo eight with refresh and Boosted-Deflation; current server parameters remain the imported toy settings. Run both B8/B16 profiles with:
+
+```bash
+bash scripts/benchmark_mpfhe.sh
+```
+
+See the integration README for proof scope, parameter separation, private artifact handling, and the guarded correctness test command. Existing reference benchmark commands and results above are unchanged.
