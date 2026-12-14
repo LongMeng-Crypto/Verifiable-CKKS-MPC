@@ -11,6 +11,8 @@ import sys
 import time
 
 MIB = 1024 * 1024
+MAX_BUDGET_MIB = 16 * 1024
+MIN_RESERVE_MIB = 8 * 1024
 
 # Returns total and available physical memory from the Linux kernel.
 def available_memory():
@@ -73,8 +75,8 @@ def stop_group(process):
 # Runs a development command within the configured memory budget.
 def main():
     parser = argparse.ArgumentParser(description="Run a development command within the memory budget.")
-    parser.add_argument('--limit-mib', type=int, default=8192)
-    parser.add_argument('--reserve-mib', type=int, default=8192)
+    parser.add_argument('--limit-mib', type=int, default=MAX_BUDGET_MIB)
+    parser.add_argument('--reserve-mib', type=int, default=MIN_RESERVE_MIB)
     parser.add_argument('--expected-mib', type=int, default=0)
     parser.add_argument('--timeout-seconds', type=int, default=1800)
     parser.add_argument('command', nargs=argparse.REMAINDER)
@@ -82,10 +84,10 @@ def main():
     command = args.command[1:] if args.command[:1] == ['--'] else args.command
     if not command or min(args.limit_mib, args.reserve_mib, args.timeout_seconds) <= 0 or args.expected_mib < 0:
         parser.error('a command and positive limits are required')
-    if args.reserve_mib < 8192:
-        parser.error('at least 8192 MiB of available RAM must remain reserved')
-    if args.limit_mib > 8192:
-        parser.error('development budget exceeds 8192 MiB; stop and obtain an explicit new budget')
+    if args.reserve_mib < MIN_RESERVE_MIB:
+        parser.error(f'at least {MIN_RESERVE_MIB} MiB of available RAM must remain reserved')
+    if args.limit_mib > MAX_BUDGET_MIB:
+        parser.error(f'development budget exceeds {MAX_BUDGET_MIB} MiB; stop and obtain an explicit new budget')
     if args.expected_mib > args.limit_mib:
         parser.error(f'expected {args.expected_mib} MiB exceeds the development budget; job not started')
     total, available = available_memory()

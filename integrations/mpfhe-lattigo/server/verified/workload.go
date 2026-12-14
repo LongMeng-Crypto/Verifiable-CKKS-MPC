@@ -5,6 +5,7 @@ import (
 	"github.com/tuneinsight/lattigo/v6/core/rlwe"
 	"math/big"
 	"mpfhe"
+	"time"
 )
 
 // product multiplies two slot ciphertexts and restores the computation scale.
@@ -70,19 +71,13 @@ func addDigits(sv *mpfhe.Server, inputs [2][]*rlwe.Ciphertext) ([]*rlwe.Cipherte
 			}
 		}
 	}
-	for bit := range out {
-		refreshed, err := sv.Refresh(out[bit])
-		if err != nil {
-			return nil, fmt.Errorf("refresh sum bit %d: %w", bit, err)
-		}
-		out[bit] = refreshed
-	}
 	return out, nil
 }
 
 // Evaluate bridges verified inputs through the official Lattigo server and returns one Goldilocks output.
-func Evaluate(sv *mpfhe.Server, inputs [2][]Ciphertext) (*mpfhe.GoldCiphertext, error) {
+func Evaluate(sv *mpfhe.Server, inputs [2][]Ciphertext, stages map[string]float64) (*mpfhe.GoldCiphertext, error) {
 	var boosted [2][]*rlwe.Ciphertext
+	scale := new(big.Float).SetPrec(128).Quo(new(big.Float).SetUint64(GoldP), big.NewFloat(sv.MessageRatio))
 	for party := range inputs {
 		if len(inputs[party]) != 3 {
 			return nil, fmt.Errorf("three verified bit planes required")
@@ -91,38 +86,61 @@ func Evaluate(sv *mpfhe.Server, inputs [2][]Ciphertext) (*mpfhe.GoldCiphertext, 
 			if !canonical(ct.C0, sv.Gold.N) || !canonical(ct.C1, sv.Gold.N) {
 				return nil, fmt.Errorf("noncanonical bridge input")
 			}
-			scale := new(big.Float).SetPrec(128).Quo(new(big.Float).SetUint64(GoldP), big.NewFloat(2048))
 			gold := &mpfhe.GoldCiphertext{C0: mpfhe.GoldPoly(ct.C0), C1: mpfhe.GoldPoly(ct.C1), Scale: scale}
+			start := time.Now()
 			low, err := sv.BridgeIn(gold)
+			elapsed(stages, "bridge_in", start)
 			if err != nil {
 				return nil, err
 			}
+			start = time.Now()
 			large, err := sv.RingUp(low)
+			elapsed(stages, "ring_up", start)
 			if err != nil {
 				return nil, err
 			}
+			start = time.Now()
 			high, err := sv.Boost(large)
+			elapsed(stages, "boost", start)
 			if err != nil {
 				return nil, fmt.Errorf("boost party %d bit %d: %w", party, bit, err)
 			}
 			boosted[party] = append(boosted[party], high)
 		}
 	}
+	start := time.Now()
 	sum, err := addDigits(sv, boosted)
+	elapsed(stages, "adder", start)
 	if err != nil {
 		return nil, err
 	}
+	for bit, ct := range sum {
+		start = time.Now()
+		if sum[bit], err = sv.Refresh(ct); err != nil {
+			return nil, fmt.Errorf("refresh sum bit %d: %w", bit, err)
+		}
+		elapsed(stages, "refresh", start)
+	}
+	start = time.Now()
 	packed, err := sv.CleanAndPack(sum, 3)
+	elapsed(stages, "clean_and_pack", start)
 	if err != nil {
 		return nil, err
 	}
+	start = time.Now()
 	deflated, err := sv.Deflate(packed)
+	elapsed(stages, "deflate", start)
 	if err != nil {
 		return nil, err
 	}
+	start = time.Now()
 	low, err := sv.RingDown(deflated)
+	elapsed(stages, "ring_down", start)
 	if err != nil {
 		return nil, err
 	}
-	return sv.BridgeOut(low)
+	start = time.Now()
+	out, err := sv.BridgeOut(low)
+	elapsed(stages, "bridge_out", start)
+	return out, err
 }

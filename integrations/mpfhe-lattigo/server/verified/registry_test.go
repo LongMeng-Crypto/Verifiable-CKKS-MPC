@@ -6,15 +6,9 @@ import (
 	"testing"
 )
 
-// fixture creates deterministic public metadata for registry-only rejection tests.
-func fixture(t *testing.T) (*Registry, RunConfig) {
-	t.Helper()
-	cfg := RunConfig{Version: 1, Parties: 2, Params: Params{N: 4096, H: 256, Kappa: Kappa}, ServerID: strings.Repeat("11", 32), Session: strings.Repeat("22", 32), Request: strings.Repeat("33", 32), KeyID: strings.Repeat("44", 32), A: make([]uint64, 4096)}
-	r, err := NewRegistry(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return r, cfg
+// testConfig creates deterministic public metadata for registry tests.
+func testConfig() RunConfig {
+	return RunConfig{Version: 1, Parties: 2, Params: Params{N: 4096, H: 256, Kappa: Kappa}, ServerID: strings.Repeat("11", 32), Session: strings.Repeat("22", 32), Request: strings.Repeat("33", 32), KeyID: strings.Repeat("44", 32), A: make([]uint64, 4096)}
 }
 
 // testJob constructs a public job for testing application gates without claiming to generate a proof.
@@ -50,7 +44,11 @@ func pass(Job) error { return nil }
 
 // TestRegistryFailClosed rejects missing, duplicate, reordered, and context-mismatched proofs before releasing data.
 func TestRegistryFailClosed(t *testing.T) {
-	r, cfg := fixture(t)
+	cfg := testConfig()
+	r, err := NewRegistry(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
 	zero := make([]uint64, cfg.Params.N)
 	if _, err := r.JointKey(); err == nil {
 		t.Fatal("missing KG accepted")
@@ -112,17 +110,16 @@ func TestRegistryFailClosed(t *testing.T) {
 	if err := r.Authorize(ct); err != nil {
 		t.Fatal(err)
 	}
+	for i := range 2 {
+		dec := testJob(cfg, "dec", 0, pk.Shares[0])
+		statement := &dec.Statements[0]
+		components := [2][]uint64{statement.C0, statement.C1}
+		components[i][0] = 1
+		if err := r.AcceptDEC(dec, 0, pass); err == nil {
+			t.Fatalf("wrong final C%d accepted", i)
+		}
+	}
 	dec := testJob(cfg, "dec", 0, pk.Shares[0])
-	dec.Statements[0].C0[0] = 1
-	if err := r.AcceptDEC(dec, 0, pass); err == nil {
-		t.Fatal("wrong final C0 accepted")
-	}
-	dec = testJob(cfg, "dec", 0, pk.Shares[0])
-	dec.Statements[0].C1[0] = 1
-	if err := r.AcceptDEC(dec, 0, pass); err == nil {
-		t.Fatal("wrong final C1 accepted")
-	}
-	dec = testJob(cfg, "dec", 0, pk.Shares[0])
 	if err := r.AcceptDEC(dec, 0, reject); err == nil || r.decryptions[0] != nil {
 		t.Fatal("failed DEC released")
 	}
@@ -142,9 +139,10 @@ func TestRegistryFailClosed(t *testing.T) {
 
 // TestKeyRegistrationReuse admits the same key proof context under a different online request.
 func TestKeyRegistrationReuse(t *testing.T) {
-	_, cfg := fixture(t)
-	keyJob := testJob(cfg, "keygen", 0, make([]uint64, cfg.Params.N))
-	oldEnc := testJob(cfg, "enc", 0, make([]uint64, cfg.Params.N))
+	cfg := testConfig()
+	zero := make([]uint64, cfg.Params.N)
+	keyJob := testJob(cfg, "keygen", 0, zero)
+	oldEnc := testJob(cfg, "enc", 0, zero)
 	cfg.Request = strings.Repeat("ab", 32)
 	r, err := NewRegistry(cfg)
 	if err != nil {
@@ -153,7 +151,7 @@ func TestKeyRegistrationReuse(t *testing.T) {
 	if err = r.AcceptKG(keyJob, 0, pass); err != nil {
 		t.Fatal(err)
 	}
-	if err = r.AcceptKG(testJob(cfg, "keygen", 1, make([]uint64, cfg.Params.N)), 1, pass); err != nil {
+	if err = r.AcceptKG(testJob(cfg, "keygen", 1, zero), 1, pass); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = r.JointKey(); err != nil {

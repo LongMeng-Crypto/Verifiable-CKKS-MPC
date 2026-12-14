@@ -1,0 +1,11 @@
+{
+  "parameters_sha256": "b578899cac7292cda9f436a6c3d40312874fbb745ba205131af6a8ed10cbeba5",
+  "model": "Lattice Estimator MATZOV with GSA, conservative per-honest-share model",
+  "estimator_commit": "67e4e7d7f658b572128c22698a0fb6226e1e8358",
+  "lowest_checked_operation_cost_bits": {
+    "main_full_qp": 147.654,
+    "sparse_q0p0": 197.913,
+    "small_secret_down_switch": 139.313
+  },
+  "scope": "Parameter estimates under the stated model and evaluation-key assumptions. The ADPS16 Core-SVP sensitivity checks do not support the same 128-bit claim."
+}

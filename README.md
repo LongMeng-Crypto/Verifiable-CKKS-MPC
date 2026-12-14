@@ -1,5 +1,17 @@
 # Verifiable CKKS MPC
 
+## Paper end-to-end benchmark
+
+```bash
+bash scripts/benchmark_mpfhe_e2e.sh
+```
+
+This runs all four server and FRI combinations (N8192/N65536, B8/B16) and
+reports setup, online latency, correctness, precision, logical communication and
+the six separate proof measurements per case. See the
+[integration guide](integrations/mpfhe-lattigo/README.md#paper-end-to-end-benchmark)
+for sample counts, memory requirements, and the MATZOV parameter estimate.
+
 ## Six-proof MPFHE benchmark
 
 The current demo combines V2 client/party proofs with the Lattigo MPFHE server in
@@ -36,7 +48,7 @@ profile contains these six independently transmitted proofs:
 
 The default is three measured repetitions, one warmup, eight Rayon workers and
 `GOMAXPROCS=8`. The scripts bootstrap the pinned dependencies, build native release
-binaries, and run cases serially through the 8 GiB memory guard. Results appear
+binaries, and run cases serially through the 16 GiB memory guard. Results appear
 under `artifacts/mpfhe-TIMESTAMP/` as `comparison.md`, `comparison.csv`, machine
 metadata, and raw per-proof metrics. Prover time, verifier public preprocessing,
 proof verification, compact proof size, and process peak memory are separate.
@@ -108,7 +120,7 @@ Bootstrap fetches Plonky3 revision
 `dependencies/`, and checks its lockfile and complete tracked diff. The compiler
 and periodic-plan artifacts are included in `crates/mpc/src/sha_frozen/`.
 No other FHE project, private document, pre-existing build directory, or private
-fixture is required. The development guard uses an 8 GiB budget and reserves
+fixture is required. The development guard uses a 16 GiB budget and reserves
 8 GiB of available RAM; it combines a per-process address-space cap with
 process-group RSS polling, not a kernel aggregate RSS hard limit.
 

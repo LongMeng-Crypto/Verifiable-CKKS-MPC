@@ -2,7 +2,60 @@
 
 This integration adds V2 Plonky3 proofs to Aikata's `mpfhe-2` testbed. It leaves `crates/mpc`, its V1/V2 proof formats, and the reference benchmarks unchanged. The Rust package has its own workspace and lockfile. Its active AIR contains only the V2 fused relation; unused variant/layout switches and legacy serialization helpers have been removed without changing the public statement or proof format. Original imported sources remain local under `vendor/aikata`; the working Go copy is self-contained here.
 
-## Run the benchmark
+## Paper end-to-end benchmark
+
+From the MPC repository root:
+
+```bash
+bash scripts/benchmark_mpfhe_e2e.sh
+```
+
+The script runs the two Lattigo server rings (`N=8192`, `N=65536`) with both FRI
+profiles (`B8/Q100`, `B16/Q75`). All four cases use the same client parameters,
+two parties, and 4096-coefficient modulo-eight adder. The default is three
+independent key setups per case. Each setup performs one warmup request and ten
+measured requests with the registered key, fresh request context and ciphertexts.
+To choose a smaller correctness run:
+
+```bash
+RAYON_NUM_THREADS=4 GOMAXPROCS=4 bash scripts/benchmark_mpfhe_e2e.sh artifacts/mpfhe-e2e-smoke 1 1 0 65536 b16
+```
+
+The full run defaults to eight Rayon workers, `GOMAXPROCS=8`, and an 8 GiB Go GC
+target. It runs one case at a time under the 16 GiB memory guard, which preserves
+at least 8 GiB of available headroom. The guard applies a per-process address-space
+limit and polls process-group RSS. It first derives the public parameters and
+estimates the raw persistent key payload before generating evaluation keys.
+
+The large-ring preset is the [pinned audited candidate](audited-server.json).
+The script checks its exact public parameter digest and exports the parameter
+record and per-key estimates. The lowest checked MATZOV estimate for the
+candidate is approximately 139.3 bits and comes from the down-switching key.
+The N8192 group has toy FHE parameters. Proof soundness follows the separate
+per-proof ZK policy described below.
+
+`comparison.md` and `comparison.csv` summarize setup, local online latency,
+server evaluation, correctness, precision, payloads and peak group RSS.
+`proofs.csv` keeps all six proof rows per case. `server_phases.csv` and
+`communication.csv` break down server operations and logical protocol payloads.
+The setup timer includes key registration, proof generation and verification,
+evaluation key generation, and evaluator construction. The online timer begins
+at input encryption and ends after joint decoding. Local process and file costs
+inside that interval are included. Timings are summarized by median and IQR;
+the guard peak is sampled over the complete setup and its requests.
+
+Precision uses centered distance from the ideal digit on the `q/8` grid. The
+local harness computes max absolute error and RMSE in digit units, before and
+after flooding, outside the latency timer. It records only these error summaries.
+Communication uses serialized proof bytes, eight-byte Goldilocks coefficients,
+and Lattigo `BinarySize` for key messages. The counter charges one copy per
+recipient, including the relinearization aggregate broadcast and evaluation keys
+installed on the server. Public parameter and CRS definitions, message framing,
+network transport, and internal JSON artifacts are outside this payload model.
+Run directories under `artifacts/` contain private witnesses and remain local.
+
+
+## Run the per-proof benchmark
 
 From the repository root:
 
@@ -20,7 +73,7 @@ bash scripts/benchmark_mpfhe.sh artifacts/mpfhe-b16 10 1 b16
 
 Results are `comparison.md`, `comparison.csv`, `machine.json`, and each profile's `summary.json`. Each proof retains its raw timing samples, security calculation, compact proof, public expected statement, and private witness in its party directory. The whole run directory is private and ignored by Git; it contains secrets and must not be shared as a public benchmark artifact.
 
-The default performance setting is eight Rayon workers and eight Go workers. `RAYON_NUM_THREADS=4 GOMAXPROCS=4` overrides it. Compilation uses one Cargo job. Both compilation and execution run through the existing 8 GiB memory guard, which also reserves at least 8 GiB of RAM. It uses inherited per-process address-space limits plus aggregate process-group RSS polling, not a kernel-enforced aggregate RSS limit. A guard failure stops the run; do not increase its budget automatically.
+The default performance setting is eight Rayon workers and eight Go workers. `RAYON_NUM_THREADS=4 GOMAXPROCS=4` overrides it. Compilation uses one Cargo job. Both compilation and execution run through the 16 GiB memory guard, which also reserves at least 8 GiB of RAM. It uses inherited per-process address-space limits plus aggregate process-group RSS polling, not a kernel-enforced aggregate RSS limit. A guard failure stops the run; do not increase its budget automatically.
 
 Requirements are Rust 1.96, curl, tar and sha256sum. The scripts automatically bootstrap official Go 1.26.11 for Linux amd64 into the ignored build directory and verify its pinned archive SHA-256. This machine already has the verified toolchain cached there. Set `GO_BIN=/path/to/go` to use another compatible Go installation. The build script obtains the pinned Plonky3 checkout using the repository bootstrap script and reuses its four reviewed patches. It does not update dependencies. `CARGO_HOME`, `GOMODCACHE`, `GOCACHE`, and `MPFHE_CARGO_TARGET_DIR` can select existing caches.
 
@@ -68,7 +121,7 @@ The actual AIRs must pass the existing proven-LDR 128-bit gate with at least 144
 
 This target concerns proof soundness under the documented proven round-by-round model. **The retained default Lattigo server parameters are toy parameters and do not give 128-bit FHE security.** Evaluation-key shares, bridge execution, evaluation and bootstrapping have no ZK correctness proofs. Circuit ranges do not prove honest sampling distributions; collaborative noise generation and simulation-based MPC security remain outside scope. The original parameter review remains in local ignored reports.
 
-Client, server and ZK settings are separate: client validation is in `rust/src/protocol.rs`, FRI profiles are reused from the reference dependency, and server settings are derived in `server/verified/runner.go` from `server/setup.go`. The Go executable accepts an optional `--server-config` JSON override while checking that client settings remain consistent. The local runner explicitly stops above `LogN=13`; larger-ring proving/evaluation experiments require a separately reviewed memory plan. The actual resulting primes and workload are included in the server configuration digest and saved in `parameters.json`.
+Client, server and ZK settings are separate: client validation is in `rust/src/protocol.rs`, FRI profiles are reused from the reference dependency, and server settings are derived in `server/verified/runner.go` from `server/setup.go`. The Go executable accepts an optional `--server-config` JSON override while checking that client settings remain consistent. The large-ring benchmark selects the reviewed preset explicitly using `--server-log-n 16`. The actual resulting primes and workload are included in the server configuration digest and saved in `parameters.json`.
 
 ## Measurements and tests
 

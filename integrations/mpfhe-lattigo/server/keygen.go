@@ -122,6 +122,7 @@ func keyGenEvaluation(s *Setup, parties []*Party, crsKey []byte, hook Hook, pks 
 			}
 		}
 		for i, p := range parties {
+			hook(ShareEvent{"relin-aggregate", 1, p.ID, agg1})
 			proto.GenShareRoundTwo(eph[i], p.skBoot, agg1, &r2[i])
 			hook(ShareEvent{"relin", 2, p.ID, r2[i]})
 			if i == 0 {
